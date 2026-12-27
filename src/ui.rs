@@ -2,6 +2,7 @@
 //! channels, and setup.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -30,6 +31,8 @@ thread_local! {
     /// Everything that animates; checked every frame while the window is up.
     static LIVE: RefCell<Vec<Live>> = const { RefCell::new(Vec::new()) };
     static T0: Instant = Instant::now();
+    /// LED glows by radius, see `glow`.
+    static GLOWS: RefCell<HashMap<u64, gtk::cairo::ImageSurface>> = RefCell::default();
 }
 
 fn now() -> f64 {
@@ -1392,6 +1395,26 @@ fn swatch(c: Rgb, small: bool) -> gtk::Button {
 
 // ───────────────────────────── drawing ─────────────────────────────
 
+/// The glow around an LED of radius `r`, without its color. Gradients are slow to draw, so
+/// each size is drawn once and kept.
+fn glow(r: f64) -> Option<gtk::cairo::ImageSurface> {
+    GLOWS.with(|g| {
+        if let Some(s) = g.borrow().get(&r.to_bits()) {
+            return Some(s.clone());
+        }
+        let half = (r * 2.6).ceil() + 1.0;
+        let s = gtk::cairo::ImageSurface::create(gtk::cairo::Format::A8, half as i32 * 2, half as i32 * 2).ok()?;
+        let cr = gtk::cairo::Context::new(&s).ok()?;
+        let fade = gtk::cairo::RadialGradient::new(half, half, r * 0.4, half, half, r * 2.6);
+        fade.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 1.0);
+        fade.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+        cr.set_source(&fade).ok()?;
+        cr.paint().ok()?;
+        g.borrow_mut().insert(r.to_bits(), s.clone());
+        Some(s)
+    })
+}
+
 /// One LED: a soft glow and a bright core. `dim_empty` draws black LEDs as an empty ring.
 fn led(cr: &gtk::cairo::Context, x: f64, y: f64, r: f64, c: Rgb, dim_empty: bool) {
     let (ghost, _) = INK.with(|i| *i.borrow());
@@ -1405,12 +1428,11 @@ fn led(cr: &gtk::cairo::Context, x: f64, y: f64, r: f64, c: Rgb, dim_empty: bool
         let _ = if dim_empty { cr.stroke() } else { cr.fill() };
         return;
     }
-    let glow = gtk::cairo::RadialGradient::new(x, y, r * 0.4, x, y, r * 2.6);
-    glow.add_color_stop_rgba(0.0, cr_, cg, cb, 0.55 * lum);
-    glow.add_color_stop_rgba(1.0, cr_, cg, cb, 0.0);
-    let _ = cr.set_source(&glow);
-    cr.arc(x, y, r * 2.6, 0.0, std::f64::consts::TAU);
-    let _ = cr.fill();
+    if let Some(glow) = glow(r) {
+        let half = glow.width() as f64 / 2.0;
+        cr.set_source_rgba(cr_, cg, cb, 0.55 * lum);
+        let _ = cr.mask_surface(&glow, x - half, y - half);
+    }
     // a touch of white in the middle, like a real diode
     let core = c.mix(Rgb(255, 255, 255), 0.25 * lum);
     let (r2, g2, b2) = core.f();
