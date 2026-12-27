@@ -88,6 +88,7 @@ window.halo button.hl-tile.selected { border-color: @accent; background: @sel; c
 button.hl-tile .hl-tile-name { font-size: 9.5pt; }
 button.hl-tile.selected .hl-tile-name { font-weight: bold; }
 
+.hl-menu { padding: 8px; }
 window.halo button.hl-tab {
   padding: 6px 14px;
   border-radius: 8px;
