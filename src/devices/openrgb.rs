@@ -21,6 +21,7 @@ const REQUEST_CONTROLLER_DATA: u32 = 1;
 const SET_CLIENT_NAME: u32 = 50;
 const UPDATE_ZONE_LEDS: u32 = 1051;
 const SET_CUSTOM_MODE: u32 = 1100;
+const UPDATE_MODE: u32 = 1101;
 
 type Conn = Arc<Mutex<TcpStream>>;
 
@@ -89,6 +90,19 @@ pub struct Controller {
     pub location: String,
     /// (name, type, leds)
     pub zones: Vec<(String, u32, usize)>,
+    pub custom: Option<(u32, Vec<u8>)>,
+}
+
+impl Controller {
+    /// Gigabyte GPUs keep their own effect until the mode is written to them.
+    fn mode_packet(&self) -> Option<Vec<u8>> {
+        let (index, mode) = self.custom.as_ref()?;
+        let mut p = Vec::with_capacity(8 + mode.len());
+        p.extend_from_slice(&(8 + mode.len() as u32).to_le_bytes());
+        p.extend_from_slice(&index.to_le_bytes());
+        p.extend_from_slice(mode);
+        Some(p)
+    }
 }
 
 /// Parses a REQUEST_CONTROLLER_DATA answer (protocol 0).
@@ -103,12 +117,20 @@ pub fn parse(body: &[u8]) -> io::Result<Controller> {
     let location = c.string()?;
     let modes = c.u16()?;
     let _active = c.u32()?;
-    for _ in 0..modes {
-        c.string()?;
+    let rank = |n: &str| ["Direct", "Custom", "Static"].iter().position(|m| *m == n);
+    let mut custom: Option<(usize, u32, Vec<u8>)> = None;
+    for i in 0..modes {
+        let start = c.at;
+        let mname = c.string()?;
         // value, flags, speed min/max, colors min/max, speed, direction, color mode
         c.take(9 * 4)?;
         let colors = c.u16()? as usize;
         c.take(colors * 4)?;
+        if let Some(k) = rank(&mname) {
+            if custom.as_ref().is_none_or(|(best, ..)| k < *best) {
+                custom = Some((k, i as u32, body[start..c.at].to_vec()));
+            }
+        }
     }
     let nzones = c.u16()?;
     let mut zones = Vec::new();
@@ -122,7 +144,7 @@ pub fn parse(body: &[u8]) -> io::Result<Controller> {
         c.take(matrix)?;
         zones.push((zname, ztype, count));
     }
-    Ok(Controller { kind, name, serial, location, zones })
+    Ok(Controller { kind, name, serial, location, zones, custom: custom.map(|(_, i, m)| (i, m)) })
 }
 
 pub struct Bridged {
@@ -160,12 +182,15 @@ pub fn detect(skip_locations: &[String], open: &[String]) -> Vec<Box<dyn Driver>
     let mut out: Vec<Box<dyn Driver>> = Vec::new();
     for (index, c) in found {
         let dup = skip_locations.iter().any(|p| !p.is_empty() && c.location.contains(p.as_str()));
+        let mode = c.mode_packet();
         let b = Bridged { conn: conn.clone(), index, c };
         if dup || open.contains(&b.key()) || b.c.zones.iter().all(|z| z.2 == 0) {
             continue;
         }
         // direct mode, so per-LED colors show
-        if send(&mut conn.lock().unwrap(), index, SET_CUSTOM_MODE, &[]).is_ok() {
+        let mut s = conn.lock().unwrap();
+        let ok = send(&mut s, index, SET_CUSTOM_MODE, &[]).and_then(|_| mode.map_or(Ok(()), |m| send(&mut s, index, UPDATE_MODE, &m)));
+        if ok.is_ok() {
             out.push(Box::new(b));
         }
     }
@@ -244,12 +269,19 @@ mod tests {
         for v in ["Corsair Vengeance RGB", "desc", "1.0", "", "I2C: /dev/i2c-1, address 0x58"] {
             s(&mut b, v);
         }
-        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&3u16.to_le_bytes());
         b.extend_from_slice(&0u32.to_le_bytes());
-        s(&mut b, "Direct");
-        b.extend_from_slice(&[0u8; 36]);
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&[1, 2, 3, 0]);
+        let mut direct = Vec::new();
+        for m in ["Static", "Direct", "Breathing"] {
+            let start = b.len();
+            s(&mut b, m);
+            b.extend_from_slice(&[0u8; 36]);
+            b.extend_from_slice(&1u16.to_le_bytes());
+            b.extend_from_slice(&[1, 2, 3, 0]);
+            if m == "Direct" {
+                direct = b[start..].to_vec();
+            }
+        }
         b.extend_from_slice(&1u16.to_le_bytes());
         s(&mut b, "DRAM");
         b.extend_from_slice(&1u32.to_le_bytes());
@@ -261,5 +293,9 @@ mod tests {
         assert_eq!(c.name, "Corsair Vengeance RGB");
         assert_eq!(c.zones, vec![("DRAM".to_owned(), 1, 10)]);
         assert!(c.location.contains("i2c-1"));
+        let p = c.mode_packet().unwrap();
+        assert_eq!(p[..4], (p.len() as u32).to_le_bytes());
+        assert_eq!(p[4..8], 1u32.to_le_bytes());
+        assert_eq!(p[8..], direct);
     }
 }
