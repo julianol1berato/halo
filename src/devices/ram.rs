@@ -76,7 +76,8 @@ fn is_ene(bus: &mut Smbus, addr: u8) -> bool {
 fn remap(bus: &mut Smbus) {
     let mut idx = 0;
     for slot in 0..8u8 {
-        if bus.read_byte(0x77).is_err() {
+        // nothing left there, or something that isn't an ENE controller: don't write to it
+        if !is_ene(bus, 0x77) {
             break;
         }
         // the next address nothing answers on
