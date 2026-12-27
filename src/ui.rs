@@ -171,6 +171,8 @@ struct Win {
     pages: RefCell<Vec<String>>,
     /// Device keys and zone counts the pages were built for.
     signature: RefCell<String>,
+    /// The open zone tab by device key, so a rebuild doesn't jump back to the first.
+    tabs: RefCell<HashMap<String, String>>,
 }
 
 fn build(app: &gtk::Application, engine: Engine) {
@@ -216,7 +218,7 @@ fn build(app: &gtk::Application, engine: Engine) {
     body.append(&stack);
     window.set_child(Some(&body));
 
-    let win = Rc::new(Win { engine, stack, list, pages: RefCell::default(), signature: RefCell::default() });
+    let win = Rc::new(Win { engine, stack, list, pages: RefCell::default(), signature: RefCell::default(), tabs: RefCell::default() });
 
     win.list.connect_row_selected({
         let win = win.clone();
@@ -612,13 +614,51 @@ fn device_page(win: &Rc<Win>, d: &crate::engine::DeviceView) -> gtk::Widget {
         p.append(&label(&d.detail, &["hl-dim"]));
     }
     p.append(&head("Zones"));
-    for z in &d.zones {
-        if z.leds == 0 && !z.configurable {
-            continue;
-        }
+    let zones: Vec<&ZoneView> = d.zones.iter().filter(|z| z.leds > 0 || z.configurable).collect();
+    if let [z] = zones[..] {
         p.append(&zone_block(win, z));
+    } else if !zones.is_empty() {
+        p.append(&zone_tabs(win, &d.key, &zones));
     }
     p.upcast()
+}
+
+fn zone_tabs(win: &Rc<Win>, device: &str, zones: &[&ZoneView]) -> gtk::Widget {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    let bar = gtk::FlowBox::new();
+    bar.set_selection_mode(gtk::SelectionMode::None);
+    bar.set_halign(gtk::Align::Start);
+    bar.set_max_children_per_line(zones.len() as u32);
+    bar.set_column_spacing(6);
+    bar.set_row_spacing(6);
+    let stack = gtk::Stack::new();
+    stack.set_vhomogeneous(false);
+    b.append(&bar);
+    b.append(&stack);
+
+    let last = win.tabs.borrow().get(device).cloned();
+    let open = zones.iter().position(|z| Some(&z.id) == last.as_ref()).unwrap_or(0);
+    let mut first: Option<gtk::ToggleButton> = None;
+    for (i, z) in zones.iter().enumerate() {
+        stack.add_named(&zone_block(win, z), Some(&z.id));
+        let tab = gtk::ToggleButton::with_label(&z.name);
+        tab.add_css_class("hl-tab");
+        tab.set_group(first.as_ref());
+        first.get_or_insert_with(|| tab.clone());
+        tab.connect_toggled({
+            let (win, stack, device, id) = (Rc::downgrade(win), stack.downgrade(), device.to_owned(), z.id.clone());
+            move |t| {
+                let (Some(win), Some(stack)) = (win.upgrade(), stack.upgrade()) else { return };
+                if t.is_active() {
+                    stack.set_visible_child_name(&id);
+                    win.tabs.borrow_mut().insert(device.clone(), id.clone());
+                }
+            }
+        });
+        tab.set_active(i == open);
+        bar.insert(&tab, -1);
+    }
+    b.upcast()
 }
 
 fn zone_block(win: &Rc<Win>, z: &ZoneView) -> gtk::Widget {

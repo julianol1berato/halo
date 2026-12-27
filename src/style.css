@@ -88,6 +88,16 @@ window.halo button.hl-tile.selected { border-color: @accent; background: @sel; c
 button.hl-tile .hl-tile-name { font-size: 9.5pt; }
 button.hl-tile.selected .hl-tile-name { font-weight: bold; }
 
+window.halo button.hl-tab {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid @ghost;
+  background: none;
+  color: @muted;
+}
+window.halo button.hl-tab:hover { background: @hover; }
+window.halo button.hl-tab:checked { border-color: @accent; background: @sel; color: @fg; }
+
 window.halo button.hl-swatch {
   padding: 2px;
   border-radius: 999px;
