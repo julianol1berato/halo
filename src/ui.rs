@@ -41,11 +41,22 @@ struct Live {
     /// A hash of what the drawing shows right now.
     shows: Box<dyn Fn() -> u64>,
     drawn: Option<u64>,
+    /// Only for looks: stands still while the window isn't focused.
+    decor: bool,
 }
 
 /// Redraws `area` whenever `shows` returns something new.
 fn live(area: &gtk::DrawingArea, shows: impl Fn() -> u64 + 'static) {
-    LIVE.with(|l| l.borrow_mut().push(Live { area: area.downgrade(), shows: Box::new(shows), drawn: None }));
+    LIVE.with(|l| l.borrow_mut().push(Live { area: area.downgrade(), shows: Box::new(shows), drawn: None, decor: false }));
+}
+
+/// Like `live`, but holds still while the window isn't focused.
+fn live_decor(area: &gtk::DrawingArea, shows: impl Fn() -> u64 + 'static) {
+    LIVE.with(|l| l.borrow_mut().push(Live { area: area.downgrade(), shows: Box::new(shows), drawn: None, decor: true }));
+}
+
+fn focused(a: &gtk::DrawingArea) -> bool {
+    a.root().and_downcast::<gtk::Window>().is_some_and(|w| w.is_active())
 }
 
 fn hash(x: impl Hash) -> u64 {
@@ -106,7 +117,8 @@ pub fn run(background: bool, demo: bool) -> glib::ExitCode {
                 LIVE.with(|l| {
                     l.borrow_mut().retain_mut(|d| match d.area.upgrade() {
                         Some(a) => {
-                            if a.is_mapped() {
+                            let paused = d.decor && d.drawn.is_some() && !focused(&a);
+                            if a.is_mapped() && !paused {
                                 let shows = Some((d.shows)());
                                 if d.drawn != shows {
                                     d.drawn = shows;
@@ -1068,7 +1080,7 @@ fn logo(e: &Engine, size: i32) -> gtk::DrawingArea {
             }
         }
     });
-    live(&a, move || hash(colors()));
+    live_decor(&a, move || hash(colors()));
     a
 }
 
@@ -1176,7 +1188,7 @@ fn effect_editor(e: &Engine, get: impl Fn(&Config) -> Lighting + 'static, set: i
                 }
             }
         });
-        live(&a, move || hash(colors()));
+        live_decor(&a, move || hash(colors()));
         inner.append(&a);
         let name = gtk::Label::new(Some(m.name));
         name.add_css_class("hl-tile-name");
