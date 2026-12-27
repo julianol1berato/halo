@@ -22,6 +22,7 @@ pub struct Config {
     pub zones: BTreeMap<String, ZoneCfg>,
     /// Use devices from a running OpenRGB SDK server too.
     pub openrgb: bool,
+    pub sleep_with_screen: bool,
     /// Speed settings by fan id.
     pub fans: BTreeMap<String, crate::fans::FanCfg>,
 }
@@ -35,6 +36,7 @@ impl Default for Config {
             lighting: Lighting::default(),
             zones: BTreeMap::new(),
             openrgb: true,
+            sleep_with_screen: false,
             fans: BTreeMap::new(),
         }
     }

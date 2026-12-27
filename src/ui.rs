@@ -921,6 +921,15 @@ fn settings_page(win: &Rc<Win>, devices: &[crate::engine::DeviceView], blocked: 
             }
         },
     ));
+    p.append(&setting_switch(
+        "Lights off with the screen",
+        "When your monitors go to sleep, the lights go dark too. They come back with the picture.",
+        e.cfg.lock().unwrap().sleep_with_screen,
+        {
+            let e = e.clone();
+            move |on| e.update(|c| c.sleep_with_screen = on)
+        },
+    ));
     let stop = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     stop.add_css_class("hl-setting");
     let txt = gtk::Box::new(gtk::Orientation::Vertical, 2);

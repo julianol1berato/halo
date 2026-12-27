@@ -43,6 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/elyesghazel/halo/main/get.sh | sh
 - **Fans and temperatures.** One page with every fan the system sees (Corsair, NZXT, mainboard, GPU), spinning at their real speed, plus CPU, GPU and liquid temperatures. Fans on a Commander PRO and the pump on a Kraken can be set: Silent, Balanced, Performance, Full speed or a fixed percentage, following the CPU, GPU or liquid temperature. They stay on Auto (untouched) until you pick something.
 - **Everything else through OpenRGB.** If OpenRGB's SDK server is running, halo picks up every device OpenRGB knows (RAM, GPUs, Gigabyte and MSI boards, keyboards, mice) and runs the same effects on them, in sync. Devices halo drives itself are skipped there, so nothing gets two masters.
 - **Runs in the background.** Closing the window keeps the lights going; halo starts with your desktop (GNOME, KDE, Hyprland and anything with XDG autostart).
+- **Lights off with the screen.** Switch it on in Settings and the lights go dark while your monitors sleep.
 - **Command line** for scripts and keybinds: `halo set static ff0000`, `halo off`, `halo brightness 40`.
 
 ## Supported devices

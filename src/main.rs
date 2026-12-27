@@ -9,6 +9,7 @@ mod engine;
 mod fans;
 mod hid;
 mod i2c;
+mod screens;
 mod setup;
 mod theme;
 mod ui;

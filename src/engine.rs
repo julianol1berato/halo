@@ -10,6 +10,7 @@ use crate::color::Rgb;
 use crate::config::{self, Config, Part, PartKind, UNSET_LEDS};
 use crate::devices::{self, Blocked, Driver, FanInfo, Shape, ZoneInfo};
 use crate::fans::{self, Fan, Temp};
+use crate::screens::Screens;
 
 #[derive(Clone, Debug)]
 pub struct ZoneView {
@@ -202,6 +203,8 @@ impl Engine {
         let mut open: Vec<Open> = Vec::new();
         let mut last_scan: Option<Instant> = None;
         let mut last_keepalive = Instant::now();
+        let mut screens: Option<Screens> = None;
+        let mut asleep = false;
         let mut rescan = true;
         let mut buf = Vec::new();
         // fan id -> (duty last set, when)
@@ -271,12 +274,17 @@ impl Engine {
 
             let cfg = self.cfg.lock().unwrap().clone();
             let t = t0.elapsed().as_secs_f64();
-            let k = cfg.brightness.min(100) as f64 / 100.0;
+            let keepalive = last_keepalive.elapsed() > Duration::from_secs(1);
+            if !cfg.sleep_with_screen {
+                asleep = false;
+            } else if keepalive || screens.is_none() {
+                asleep = screens.get_or_insert_with(Screens::new).asleep();
+            }
+            let k = if asleep { 0.0 } else { cfg.brightness.min(100) as f64 / 100.0 };
             let mut animated = false;
             let mut frames = HashMap::new();
             let mut views = Vec::new();
             let mut failed: Vec<usize> = Vec::new();
-            let keepalive = last_keepalive.elapsed() > Duration::from_secs(1);
 
             for (di, o) in open.iter_mut().enumerate() {
                 let key = o.driver.key();
@@ -289,7 +297,7 @@ impl Engine {
                     let id = zone_id(&key, zi);
                     let zc = cfg.zones.get(&id).cloned().unwrap_or_default();
                     let lighting = zc.own.as_ref().unwrap_or(&cfg.lighting);
-                    animated |= lighting.effect.animated();
+                    animated |= lighting.effect.animated() && !asleep;
                     let pos = layout(info, &zc.parts);
                     lighting.render(t, &pos, &mut buf);
                     let colors: Vec<Rgb> = buf.iter().map(|c| c.scale(k)).collect();
