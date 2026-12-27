@@ -248,7 +248,7 @@ fn build(app: &gtk::Application, engine: Engine) {
 
 fn signature(e: &Engine) -> String {
     let st = e.state.lock().unwrap();
-    let mut s = format!("{}|{}|", st.scanned, st.blocked.len());
+    let mut s = format!("{}|{}|{}|", st.scanned, st.blocked.len(), st.reloads);
     for d in &st.devices {
         s += &format!("{}:{};", d.key, d.zones.len());
     }
@@ -422,6 +422,7 @@ fn all_page(win: &Rc<Win>, devices: &[crate::engine::DeviceView], blocked: &[dev
         |c| c.lighting.clone(),
         |c, l| c.lighting = l,
     );
+    p.append(&own_lighting_hint(&win.engine, devices));
     p.append(&editor);
 
     // brightness for everything
@@ -477,6 +478,45 @@ fn all_page(win: &Rc<Win>, devices: &[crate::engine::DeviceView], blocked: &[dev
     p.append(&stage);
 
     p.upcast()
+}
+
+fn own_lighting_hint(e: &Engine, devices: &[crate::engine::DeviceView]) -> gtk::Widget {
+    let ids: Vec<String> = devices.iter().flat_map(|d| &d.zones).filter(|z| z.leds > 0).map(|z| z.id.clone()).collect();
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let txt = label("", &["hl-muted"]);
+    txt.set_hexpand(true);
+    row.append(&txt);
+    let btn = gtk::Button::with_label("Use this everywhere");
+    btn.set_tooltip_text(Some("Turns off Own lighting for every zone"));
+    btn.set_valign(gtk::Align::Center);
+    row.append(&btn);
+
+    let update = {
+        let (e, row, ids) = (e.clone(), row.downgrade(), ids.clone());
+        move || {
+            let Some(row) = row.upgrade() else { return };
+            let own = {
+                let c = e.cfg.lock().unwrap();
+                ids.iter().filter(|id| c.has_own_lighting(id)).count()
+            };
+            row.set_visible(own > 0);
+            txt.set_label(&match own {
+                n if n == ids.len() => "Every zone has its own lighting, so nothing follows this.".to_owned(),
+                1 => "1 zone has its own lighting and doesn't follow this.".to_owned(),
+                n => format!("{n} zones have their own lighting and don't follow this."),
+            });
+        }
+    };
+    update();
+    let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    holder.append(&row);
+    // own lighting is switched on other pages
+    holder.connect_map(move |_| update());
+    btn.connect_clicked({
+        let e = e.clone();
+        move |_| e.drop_own_lighting(&ids)
+    });
+    holder.upcast()
 }
 
 fn access_banner(win: &Rc<Win>, blocked: &[devices::Blocked]) -> gtk::Widget {

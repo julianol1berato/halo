@@ -46,6 +46,8 @@ pub struct State {
     pub temps: Vec<Temp>,
     /// An OpenRGB server is connected.
     pub openrgb: bool,
+    /// Goes up when the config changed behind the window's back.
+    pub reloads: u64,
 }
 
 enum Msg {
@@ -178,7 +180,13 @@ impl Engine {
 
     pub fn reload(&self) {
         *self.cfg.lock().unwrap() = config::load();
+        self.state.lock().unwrap().reloads += 1;
         let _ = self.tx.send(Msg::Changed);
+    }
+
+    pub fn drop_own_lighting(&self, zones: &[String]) {
+        self.update(|c| zones.iter().for_each(|id| c.drop_own_lighting(id)));
+        self.state.lock().unwrap().reloads += 1;
     }
 
     pub fn rescan(&self) {

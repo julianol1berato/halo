@@ -100,6 +100,18 @@ pub const PRESETS: &[Preset] = &[
 /// LEDs lit on a channel nobody has set up yet: enough for most setups, harmless if fewer.
 pub const UNSET_LEDS: usize = 40;
 
+impl Config {
+    pub fn has_own_lighting(&self, zone: &str) -> bool {
+        self.zones.get(zone).is_some_and(|z| z.own.is_some())
+    }
+
+    pub fn drop_own_lighting(&mut self, zone: &str) {
+        if let Some(z) = self.zones.get_mut(zone) {
+            z.own = None;
+        }
+    }
+}
+
 pub fn dir() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".config")).join("halo")
 }
@@ -139,6 +151,19 @@ mod tests {
         let text = toml::to_string_pretty(&c).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back, c);
+    }
+
+    #[test]
+    fn dropping_own_lighting_keeps_parts() {
+        let mut c = Config::default();
+        let part = Part { kind: PartKind::Fan, leds: 8, label: String::new() };
+        for id in ["a/0", "b/0"] {
+            c.zones.insert(id.into(), ZoneCfg { parts: vec![part.clone()], own: Some(Lighting::default()) });
+        }
+        c.drop_own_lighting("a/0");
+        assert!(!c.has_own_lighting("a/0"));
+        assert!(c.has_own_lighting("b/0"));
+        assert_eq!(c.zones["a/0"].parts, vec![part]);
     }
 
     #[test]
