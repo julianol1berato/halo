@@ -31,7 +31,6 @@ thread_local! {
     /// Everything that animates; checked every frame while the window is up.
     static LIVE: RefCell<Vec<Live>> = const { RefCell::new(Vec::new()) };
     static T0: Instant = Instant::now();
-    /// LED glows by radius, see `glow`.
     static GLOWS: RefCell<HashMap<u64, gtk::cairo::ImageSurface>> = RefCell::default();
 }
 
@@ -41,19 +40,16 @@ fn now() -> f64 {
 
 struct Live {
     area: glib::WeakRef<gtk::DrawingArea>,
-    /// A hash of what the drawing shows right now.
     shows: Box<dyn Fn() -> u64>,
     drawn: Option<u64>,
-    /// Only for looks: stands still while the window isn't focused.
     decor: bool,
 }
 
-/// Redraws `area` whenever `shows` returns something new.
 fn live(area: &gtk::DrawingArea, shows: impl Fn() -> u64 + 'static) {
     LIVE.with(|l| l.borrow_mut().push(Live { area: area.downgrade(), shows: Box::new(shows), drawn: None, decor: false }));
 }
 
-/// Like `live`, but holds still while the window isn't focused.
+/// For drawings that are only for looks: they pause while the window is unfocused.
 fn live_decor(area: &gtk::DrawingArea, shows: impl Fn() -> u64 + 'static) {
     LIVE.with(|l| l.borrow_mut().push(Live { area: area.downgrade(), shows: Box::new(shows), drawn: None, decor: true }));
 }
@@ -74,7 +70,6 @@ fn repaint(cfg: &Config) {
     let get = |i: usize| Rgb::parse(&p[i]).unwrap_or_default();
     INK.with(|ink| *ink.borrow_mut() = (get(4), get(0)));
     INK2.with(|ink| *ink.borrow_mut() = (get(5), get(1), get(3)));
-    // the drawings use these colors too
     LIVE.with(|l| l.borrow_mut().iter_mut().for_each(|d| d.drawn = None));
 }
 
@@ -1395,8 +1390,7 @@ fn swatch(c: Rgb, small: bool) -> gtk::Button {
 
 // ───────────────────────────── drawing ─────────────────────────────
 
-/// The glow around an LED of radius `r`, without its color. Gradients are slow to draw, so
-/// each size is drawn once and kept.
+/// Gradients are slow to draw, so each size is drawn once and only recolored.
 fn glow(r: f64) -> Option<gtk::cairo::ImageSurface> {
     GLOWS.with(|g| {
         if let Some(s) = g.borrow().get(&r.to_bits()) {
@@ -1870,7 +1864,6 @@ fn fan_art(e: &Engine, id: &str, pump: bool) -> gtk::DrawingArea {
     let id = id.to_owned();
     let shows = {
         let (state, id) = (state.clone(), id.clone());
-        // a fan that stands still looks the same every frame
         move || {
             let spins = state.lock().unwrap().fans.iter().any(|f| f.id == id && f.rpm > 0);
             if spins { now().to_bits() } else { 0 }
