@@ -11,6 +11,7 @@ use crate::config::{self, Config, Part, PartKind, UNSET_LEDS};
 use crate::devices::{self, Blocked, Driver, FanInfo, Shape, ZoneInfo};
 use crate::fans::{self, Fan, Temp};
 use crate::screens::Screens;
+use crate::wake::Wake;
 
 #[derive(Clone, Debug)]
 pub struct ZoneView {
@@ -213,6 +214,7 @@ impl Engine {
         let mut last_keepalive = Instant::now();
         let mut screens: Option<Screens> = None;
         let mut asleep = false;
+        let mut wake = Wake::new();
         let mut rescan = true;
         let mut buf = Vec::new();
         // fan id -> (duty last set, when)
@@ -289,6 +291,12 @@ impl Engine {
                 asleep = screens.get_or_insert_with(Screens::new).asleep();
             }
             let k = if asleep { 0.0 } else { cfg.brightness.min(100) as f64 / 100.0 };
+            if wake.woke() {
+                for o in open.iter_mut() {
+                    o.driver.woke();
+                    o.sent.iter_mut().for_each(|(colors, _)| colors.clear());
+                }
+            }
             let mut animated = false;
             let mut frames = HashMap::new();
             let mut views = Vec::new();
@@ -311,7 +319,7 @@ impl Engine {
                     lighting.render(t, &pos, &mut buf);
                     let colors: Vec<Rgb> = buf.iter().map(|c| c.scale(k)).collect();
                     let (last, when) = &o.sent[zi];
-                    // most devices get a resend now and then even when nothing changed: they forget after sleep
+                    // some devices get a resend now and then even when nothing changed
                     if err.is_none() && frame_due && (*last != colors || refresh.is_some_and(|r| when.elapsed() > r)) && !colors.is_empty() {
                         match o.driver.set_zone(zi, &colors) {
                             Ok(()) => {

@@ -57,6 +57,23 @@ fn recv(s: &mut TcpStream, want: u32) -> io::Result<Vec<u8>> {
     Err(io::Error::other("no answer from OpenRGB"))
 }
 
+/// Throws away the notifications the server pushes, so the socket doesn't fill up.
+fn drain(s: &mut TcpStream) -> io::Result<()> {
+    s.set_nonblocking(true)?;
+    let mut junk = [0u8; 4096];
+    let result = loop {
+        match s.read(&mut junk) {
+            Ok(0) => break Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the OpenRGB server closed the connection")),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => break Err(e),
+        }
+    };
+    s.set_nonblocking(false)?;
+    result
+}
+
 /// Reads the fields of a controller description.
 struct Cursor<'a> {
     b: &'a [u8],
@@ -213,7 +230,7 @@ impl Driver for Bridged {
     }
     /// EVision keyboards (Redragon and others) blink on every write, even of the same colors.
     fn refresh_interval(&self) -> Option<Duration> {
-        if self.c.name.starts_with("EVision Keyboard") { None } else { Some(Duration::from_secs(5)) }
+        None
     }
 
     fn zones(&self) -> Vec<ZoneInfo> {
@@ -243,16 +260,12 @@ impl Driver for Bridged {
         }
         let mut s = self.conn.lock().unwrap();
         send(&mut s, self.index, UPDATE_ZONE_LEDS, &p)?;
-        // the server pushes notifications nobody reads; keep the socket from filling up
-        let _ = s.set_nonblocking(true);
-        let mut junk = [0u8; 4096];
-        while let Ok(n) = s.read(&mut junk) {
-            if n == 0 {
-                break;
-            }
-        }
-        let _ = s.set_nonblocking(false);
-        Ok(())
+        drain(&mut s)
+    }
+
+    /// How a restarted server gets noticed while nothing is written.
+    fn keepalive(&mut self) -> io::Result<()> {
+        drain(&mut self.conn.lock().unwrap())
     }
 }
 
@@ -264,6 +277,19 @@ mod tests {
         out.extend_from_slice(&((v.len() + 1) as u16).to_le_bytes());
         out.extend_from_slice(v.as_bytes());
         out.push(0);
+    }
+
+    #[test]
+    fn notices_a_closed_server() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut s = TcpStream::connect(server.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = server.accept().unwrap();
+        assert!(drain(&mut s).is_ok());
+        peer.write_all(b"notification").unwrap();
+        assert!(drain(&mut s).is_ok());
+        drop(peer);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(drain(&mut s).is_err());
     }
 
     #[test]

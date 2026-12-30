@@ -60,8 +60,8 @@ pub trait Driver: Send {
     fn min_interval(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
-    /// How often to repeat unchanged colors, for devices that forget them after sleep.
-    /// `None` sends only changes.
+    fn woke(&mut self) {}
+    /// How often to repeat unchanged colors, for devices that may fall back to their own effect.
     fn refresh_interval(&self) -> Option<std::time::Duration> {
         Some(std::time::Duration::from_secs(5))
     }

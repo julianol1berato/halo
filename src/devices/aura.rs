@@ -33,27 +33,9 @@ pub struct Aura {
     key: String,
     firmware: String,
     zones: Vec<Zone>,
-    /// Time spent suspended when direct mode was last entered; the board drops it after sleep.
-    entered: Option<Duration>,
+    /// Entering direct mode can make the LEDs blink, so only at the start and after a suspend.
+    entered: bool,
     path: String,
-}
-
-/// Only BOOTTIME keeps counting in a suspend.
-fn suspended() -> Duration {
-    let now = |clock| {
-        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-        // SAFETY: `t` is a valid timespec to write to
-        unsafe { libc::clock_gettime(clock, &mut t) };
-        Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
-    };
-    let awake = now(libc::CLOCK_MONOTONIC);
-    now(libc::CLOCK_BOOTTIME).saturating_sub(awake)
-}
-
-/// Entering direct mode can make the LEDs blink, so only at the start and after a suspend.
-fn needs_direct(entered: Option<Duration>, suspended: Duration) -> bool {
-    // the two clocks are read one after the other, so they never match exactly
-    entered.is_none_or(|at| suspended.saturating_sub(at) > Duration::from_millis(500))
 }
 
 impl Aura {
@@ -101,7 +83,7 @@ impl Aura {
         dev.write(&[0xec, 0x52, 0x53, 0x00, 0x01], LEN)?;
         let product = std::fs::read_to_string("/sys/class/dmi/id/board_name").map(|s| s.trim().to_owned()).unwrap_or_default();
         let name = if product.is_empty() { name.to_owned() } else { format!("ASUS {product}") };
-        Ok(Aura { dev, name, key: node.key(), firmware, zones, entered: None, path: node.dev.display().to_string() })
+        Ok(Aura { dev, name, key: node.key(), firmware, zones, entered: false, path: node.dev.display().to_string() })
     }
 
     fn enter_direct(&mut self) -> io::Result<()> {
@@ -109,7 +91,7 @@ impl Aura {
             let fx = self.zones[i].effect;
             self.dev.write(&[0xec, 0x35, fx, 0x00, 0x00, 0xff], LEN)?;
         }
-        self.entered = Some(suspended());
+        self.entered = true;
         Ok(())
     }
 }
@@ -141,8 +123,19 @@ impl Driver for Aura {
             .collect()
     }
 
+    fn woke(&mut self) {
+        self.entered = false;
+    }
+    fn refresh_interval(&self) -> Option<Duration> {
+        None
+    }
+    fn keepalive(&mut self) -> io::Result<()> {
+        while self.dev.read(Duration::ZERO)?.is_some() {}
+        Ok(())
+    }
+
     fn set_zone(&mut self, zone: usize, colors: &[Rgb]) -> io::Result<()> {
-        if needs_direct(self.entered, suspended()) {
+        if !self.entered {
             self.enter_direct()?;
         }
         let direct = self.zones[zone].direct;
@@ -162,26 +155,5 @@ impl Driver for Aura {
             self.dev.write(&r, LEN)?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn direct_mode_only_at_start_and_after_suspend() {
-        let s = Duration::from_secs;
-        assert!(needs_direct(None, s(0)));
-        assert!(!needs_direct(Some(s(100)), s(100)));
-        assert!(!needs_direct(Some(s(100)), s(100) + Duration::from_micros(50)));
-        assert!(needs_direct(Some(s(100)), s(110)));
-    }
-
-    #[test]
-    fn suspended_time_stands_still_while_awake() {
-        let before = suspended();
-        std::thread::sleep(Duration::from_millis(20));
-        assert!(!needs_direct(Some(before), suspended()));
     }
 }
