@@ -120,6 +120,19 @@ impl Controller {
         p.extend_from_slice(mode);
         Some(p)
     }
+
+    fn mode_saved(&self) -> bool {
+        const AUTOMATIC_SAVE: u32 = 1 << 9;
+        self.custom.as_ref().is_some_and(|(_, mode)| {
+            let mut c = Cursor { b: mode, at: 0 };
+            c.string().and_then(|_| c.u32()).and_then(|_| c.u32()).is_ok_and(|flags| flags & AUTOMATIC_SAVE != 0)
+        })
+    }
+}
+
+fn enter_direct(s: &mut TcpStream, index: u32, c: &Controller) -> io::Result<()> {
+    send(s, index, SET_CUSTOM_MODE, &[])?;
+    c.mode_packet().map_or(Ok(()), |m| send(s, index, UPDATE_MODE, &m))
 }
 
 /// Parses a REQUEST_CONTROLLER_DATA answer (protocol 0).
@@ -199,14 +212,11 @@ pub fn detect(skip_locations: &[String], open: &[String]) -> Vec<Box<dyn Driver>
     let mut out: Vec<Box<dyn Driver>> = Vec::new();
     for (index, c) in found {
         let dup = skip_locations.iter().any(|p| !p.is_empty() && c.location.contains(p.as_str()));
-        let mode = c.mode_packet();
         let b = Bridged { conn: conn.clone(), index, c };
         if dup || open.contains(&b.key()) || b.c.zones.iter().all(|z| z.2 == 0) {
             continue;
         }
-        // direct mode, so per-LED colors show
-        let mut s = conn.lock().unwrap();
-        let ok = send(&mut s, index, SET_CUSTOM_MODE, &[]).and_then(|_| mode.map_or(Ok(()), |m| send(&mut s, index, UPDATE_MODE, &m)));
+        let ok = enter_direct(&mut conn.lock().unwrap(), index, &b.c);
         if ok.is_ok() {
             out.push(Box::new(b));
         }
@@ -263,6 +273,14 @@ impl Driver for Bridged {
         drain(&mut s)
     }
 
+    /// Gigabyte GPUs ignore colors after a suspend until the mode is written again.
+    fn woke(&mut self) {
+        if !self.c.mode_saved() {
+            // a dead connection shows up in `keepalive`
+            let _ = enter_direct(&mut self.conn.lock().unwrap(), self.index, &self.c);
+        }
+    }
+
     /// How a restarted server gets noticed while nothing is written.
     fn keepalive(&mut self) -> io::Result<()> {
         drain(&mut self.conn.lock().unwrap())
@@ -277,6 +295,34 @@ mod tests {
         out.extend_from_slice(&((v.len() + 1) as u16).to_le_bytes());
         out.extend_from_slice(v.as_bytes());
         out.push(0);
+    }
+
+    #[test]
+    fn mode_goes_out_again_after_a_suspend_unless_stored() {
+        // flags as OpenRGB reports them for an RTX 4060 and a Redragon K582
+        for (flags, sent) in [(0x130u32, true), (0x230, false)] {
+            let mut mode = Vec::new();
+            s(&mut mode, "Direct");
+            mode.extend_from_slice(&1u32.to_le_bytes());
+            mode.extend_from_slice(&flags.to_le_bytes());
+            mode.extend_from_slice(&[0u8; 28 + 2]);
+            let c = Controller { kind: 2, name: "x".into(), serial: String::new(), location: String::new(), zones: Vec::new(), custom: Some((0, mode)) };
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let conn = TcpStream::connect(server.local_addr().unwrap()).unwrap();
+            let (mut peer, _) = server.accept().unwrap();
+            let mut b = Bridged { conn: Arc::new(Mutex::new(conn)), index: 3, c };
+            b.woke();
+            let expected = b.c.mode_packet().unwrap();
+            drop(b);
+            let mut got = Vec::new();
+            peer.read_to_end(&mut got).unwrap();
+            assert_eq!(!got.is_empty(), sent);
+            if sent {
+                assert_eq!(got[8..12], SET_CUSTOM_MODE.to_le_bytes());
+                assert_eq!(got[24..28], UPDATE_MODE.to_le_bytes());
+                assert_eq!(got[32..], expected);
+            }
+        }
     }
 
     #[test]
