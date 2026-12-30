@@ -301,6 +301,7 @@ impl Engine {
                 let mut err = None;
                 // slow devices skip frames; the next one catches up
                 let frame_due = o.last_frame.elapsed() >= o.min_interval;
+                let refresh = o.driver.refresh_interval();
                 for (zi, info) in o.zones.iter().enumerate() {
                     let id = zone_id(&key, zi);
                     let zc = cfg.zones.get(&id).cloned().unwrap_or_default();
@@ -310,8 +311,8 @@ impl Engine {
                     lighting.render(t, &pos, &mut buf);
                     let colors: Vec<Rgb> = buf.iter().map(|c| c.scale(k)).collect();
                     let (last, when) = &o.sent[zi];
-                    // resend now and then even when nothing changed: devices forget after sleep
-                    if err.is_none() && frame_due && (*last != colors || when.elapsed() > Duration::from_secs(5)) && !colors.is_empty() {
+                    // most devices get a resend now and then even when nothing changed: they forget after sleep
+                    if err.is_none() && frame_due && (*last != colors || refresh.is_some_and(|r| when.elapsed() > r)) && !colors.is_empty() {
                         match o.driver.set_zone(zi, &colors) {
                             Ok(()) => {
                                 o.sent[zi] = (colors.clone(), Instant::now());

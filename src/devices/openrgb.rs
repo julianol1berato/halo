@@ -211,6 +211,10 @@ impl Driver for Bridged {
     fn location(&self) -> String {
         self.c.location.clone()
     }
+    /// EVision keyboards (Redragon and others) blink on every write, even of the same colors.
+    fn refresh_interval(&self) -> Option<Duration> {
+        if self.c.name.starts_with("EVision Keyboard") { None } else { Some(Duration::from_secs(5)) }
+    }
 
     fn zones(&self) -> Vec<ZoneInfo> {
         self.c

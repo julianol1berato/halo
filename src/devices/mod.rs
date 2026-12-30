@@ -60,6 +60,11 @@ pub trait Driver: Send {
     fn min_interval(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
+    /// How often to repeat unchanged colors, for devices that forget them after sleep.
+    /// `None` sends only changes.
+    fn refresh_interval(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_secs(5))
+    }
     /// Fans and pumps halo can read and set.
     fn fans(&self) -> Vec<FanInfo> {
         Vec::new()
