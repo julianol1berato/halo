@@ -297,6 +297,7 @@ impl Engine {
                     o.sent.iter_mut().for_each(|(colors, _)| colors.clear());
                 }
             }
+            let settling = wake.settling();
             let mut animated = false;
             let mut frames = HashMap::new();
             let mut views = Vec::new();
@@ -320,7 +321,7 @@ impl Engine {
                     let colors: Vec<Rgb> = buf.iter().map(|c| c.scale(k)).collect();
                     let (last, when) = &o.sent[zi];
                     // some devices get a resend now and then even when nothing changed
-                    if err.is_none() && frame_due && (*last != colors || refresh.is_some_and(|r| when.elapsed() > r)) && !colors.is_empty() {
+                    if err.is_none() && frame_due && !settling && (*last != colors || refresh.is_some_and(|r| when.elapsed() > r)) && !colors.is_empty() {
                         match o.driver.set_zone(zi, &colors) {
                             Ok(()) => {
                                 o.sent[zi] = (colors.clone(), Instant::now());

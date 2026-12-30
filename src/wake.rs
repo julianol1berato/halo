@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 /// Devices need a moment after waking before they take colors.
-const SETTLE: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_secs(10);
 
 pub struct Wake {
     suspended: Duration,
@@ -17,6 +17,10 @@ impl Wake {
 
     pub fn woke(&mut self) -> bool {
         self.step(suspended(), Instant::now())
+    }
+
+    pub fn settling(&self) -> bool {
+        self.due.is_some()
     }
 
     fn step(&mut self, suspended: Duration, now: Instant) -> bool {
@@ -52,11 +56,13 @@ mod tests {
         let mut w = Wake { suspended: s(100), due: None };
         assert!(!w.step(s(100) + Duration::from_micros(50), t));
         assert!(!w.step(s(110), t));
-        assert!(!w.step(s(110), t + s(1)));
-        assert!(w.step(s(110), t + s(2)));
+        assert!(w.settling());
+        assert!(!w.step(s(110), t + s(9)));
+        assert!(w.step(s(110), t + SETTLE));
+        assert!(!w.settling());
         assert!(!w.step(s(110), t + s(60)));
         assert!(!w.step(s(120), t + s(61)));
-        assert!(w.step(s(120), t + s(63)));
+        assert!(w.step(s(120), t + s(61) + SETTLE));
     }
 
     #[test]
