@@ -8,7 +8,7 @@
 //! one flagged 0x80 (apply). Board LEDs use direct channel 4, the headers 0, 1, 2...
 
 use std::io;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::{Driver, Shape, ZoneInfo};
 use crate::color::Rgb;
@@ -33,9 +33,27 @@ pub struct Aura {
     key: String,
     firmware: String,
     zones: Vec<Zone>,
-    /// When direct mode was last (re)entered; the board drops it after sleep.
-    entered: Option<Instant>,
+    /// Time spent suspended when direct mode was last entered; the board drops it after sleep.
+    entered: Option<Duration>,
     path: String,
+}
+
+/// Only BOOTTIME keeps counting in a suspend.
+fn suspended() -> Duration {
+    let now = |clock| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `t` is a valid timespec to write to
+        unsafe { libc::clock_gettime(clock, &mut t) };
+        Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    };
+    let awake = now(libc::CLOCK_MONOTONIC);
+    now(libc::CLOCK_BOOTTIME).saturating_sub(awake)
+}
+
+/// Entering direct mode can make the LEDs blink, so only at the start and after a suspend.
+fn needs_direct(entered: Option<Duration>, suspended: Duration) -> bool {
+    // the two clocks are read one after the other, so they never match exactly
+    entered.is_none_or(|at| suspended.saturating_sub(at) > Duration::from_millis(500))
 }
 
 impl Aura {
@@ -91,7 +109,7 @@ impl Aura {
             let fx = self.zones[i].effect;
             self.dev.write(&[0xec, 0x35, fx, 0x00, 0x00, 0xff], LEN)?;
         }
-        self.entered = Some(Instant::now());
+        self.entered = Some(suspended());
         Ok(())
     }
 }
@@ -124,7 +142,7 @@ impl Driver for Aura {
     }
 
     fn set_zone(&mut self, zone: usize, colors: &[Rgb]) -> io::Result<()> {
-        if self.entered.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+        if needs_direct(self.entered, suspended()) {
             self.enter_direct()?;
         }
         let direct = self.zones[zone].direct;
@@ -144,5 +162,26 @@ impl Driver for Aura {
             self.dev.write(&r, LEN)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_mode_only_at_start_and_after_suspend() {
+        let s = Duration::from_secs;
+        assert!(needs_direct(None, s(0)));
+        assert!(!needs_direct(Some(s(100)), s(100)));
+        assert!(!needs_direct(Some(s(100)), s(100) + Duration::from_micros(50)));
+        assert!(needs_direct(Some(s(100)), s(110)));
+    }
+
+    #[test]
+    fn suspended_time_stands_still_while_awake() {
+        let before = suspended();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!needs_direct(Some(before), suspended()));
     }
 }
