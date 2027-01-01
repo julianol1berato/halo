@@ -177,6 +177,11 @@ pub fn parse(body: &[u8]) -> io::Result<Controller> {
     Ok(Controller { kind, name, serial, location, zones, custom: custom.map(|(_, i, m)| (i, m)) })
 }
 
+pub fn same_device(location: &str, own: &str) -> bool {
+    // /dev/hidraw1 isn't /dev/hidraw10
+    !own.is_empty() && location.match_indices(own).any(|(at, _)| !location[at + own.len()..].starts_with(|c: char| c.is_ascii_alphanumeric()))
+}
+
 pub struct Bridged {
     conn: Conn,
     index: u32,
@@ -211,7 +216,7 @@ pub fn detect(skip_locations: &[String], open: &[String]) -> Vec<Box<dyn Driver>
     let conn: Conn = Arc::new(Mutex::new(s));
     let mut out: Vec<Box<dyn Driver>> = Vec::new();
     for (index, c) in found {
-        let dup = skip_locations.iter().any(|p| !p.is_empty() && c.location.contains(p.as_str()));
+        let dup = skip_locations.iter().any(|p| same_device(&c.location, p));
         let b = Bridged { conn: conn.clone(), index, c };
         if dup || open.contains(&b.key()) || b.c.zones.iter().all(|z| z.2 == 0) {
             continue;
@@ -323,6 +328,14 @@ mod tests {
                 assert_eq!(got[32..], expected);
             }
         }
+    }
+
+    #[test]
+    fn tells_devices_apart() {
+        assert!(same_device("HID: /dev/hidraw1", "/dev/hidraw1"));
+        assert!(!same_device("HID: /dev/hidraw10", "/dev/hidraw1"));
+        assert!(same_device("I2C: /dev/i2c-1, address 0x58", "/dev/i2c-1, address 0x58"));
+        assert!(!same_device("I2C: /dev/i2c-3, address 0x55", ""));
     }
 
     #[test]
