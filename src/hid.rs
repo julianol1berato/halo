@@ -14,8 +14,7 @@ pub struct Node {
     pub pid: u16,
     /// Serial number, or the USB path when there is none. Stable across reboots.
     pub uniq: String,
-    /// The first usage page in the report descriptor.
-    pub usage_page: u16,
+    pub usage_pages: Vec<u16>,
 }
 
 impl Node {
@@ -49,20 +48,30 @@ pub fn list() -> Vec<Node> {
             vid: vid as u16,
             pid: pid as u16,
             uniq,
-            usage_page: usage_page(&desc),
+            usage_pages: usage_pages(&desc),
         });
     }
     out.sort_by(|a, b| a.dev.cmp(&b.dev));
     out
 }
 
-/// The first Usage Page item of a report descriptor.
-fn usage_page(desc: &[u8]) -> u16 {
-    match desc {
-        [0x05, p, ..] => *p as u16,
-        [0x06, lo, hi, ..] => u16::from_le_bytes([*lo, *hi]),
-        _ => 0,
+fn usage_pages(mut desc: &[u8]) -> Vec<u16> {
+    let mut out = Vec::new();
+    while let [item, rest @ ..] = desc {
+        // the low two bits say how much data follows; 0xfe is a long item
+        let size = match item {
+            0xfe => rest.first().map_or(0, |&n| n as usize + 2),
+            _ => [0, 1, 2, 4][(item & 3) as usize],
+        };
+        let Some((data, next)) = rest.split_at_checked(size) else { break };
+        match (item, data) {
+            (0x05, [p]) => out.push(*p as u16),
+            (0x06, [lo, hi]) => out.push(u16::from_le_bytes([*lo, *hi])),
+            _ => {}
+        }
+        desc = next;
     }
+    out
 }
 
 /// Resets the USB device behind a hidraw node, as if it were unplugged and plugged back in.
@@ -151,8 +160,9 @@ impl Device {
 mod tests {
     #[test]
     fn usage_pages() {
-        assert_eq!(super::usage_page(&[0x06, 0x72, 0xff, 0x09]), 0xff72);
-        assert_eq!(super::usage_page(&[0x05, 0x84, 0x09]), 0x84);
-        assert_eq!(super::usage_page(&[]), 0);
+        assert_eq!(super::usage_pages(&[0x06, 0x72, 0xff, 0x09]), [0xff72]);
+        // 0x05 as data isn't an item
+        assert_eq!(super::usage_pages(&[0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0xc0, 0x06, 0x1c, 0xff]), [0x01, 0xff1c]);
+        assert!(super::usage_pages(&[]).is_empty());
     }
 }

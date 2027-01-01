@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::color::Rgb;
 use crate::config::{self, Config, Part, PartKind, UNSET_LEDS};
 use crate::devices::{self, Blocked, Driver, FanInfo, Shape, ZoneInfo};
+use crate::effects::Lighting;
 use crate::fans::{self, Fan, Temp};
 use crate::screens::Screens;
 use crate::wake::Wake;
@@ -100,6 +101,7 @@ struct Open {
     fans: Vec<FanInfo>,
     /// What was last sent per zone, and when.
     sent: Vec<(Vec<Rgb>, Instant)>,
+    shown: Vec<Option<(Lighting, f64)>>,
     min_interval: Duration,
     last_frame: Instant,
 }
@@ -258,12 +260,16 @@ impl Engine {
                         scanning = None;
                         last_scan = Some(Instant::now());
                         let changed = !found.is_empty() || self.state.lock().unwrap().blocked.len() != blocked.len();
+                        // OpenRGB had it while halo couldn't open it yet
+                        let own: Vec<String> = found.iter().filter(|d| !d.key().starts_with("openrgb:")).map(|d| d.location()).collect();
+                        open.retain(|o| !o.driver.key().starts_with("openrgb:") || !own.iter().any(|l| devices::openrgb::same_device(&o.driver.location(), l)));
                         for driver in found {
                             let zones = driver.zones();
                             let fans = driver.fans();
                             let sent = zones.iter().map(|_| (Vec::new(), Instant::now())).collect();
+                            let shown = vec![None; zones.len()];
                             let min_interval = driver.min_interval();
-                            open.push(Open { driver, zones, fans, sent, min_interval, last_frame: Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now) });
+                            open.push(Open { driver, zones, fans, sent, shown, min_interval, last_frame: Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now) });
                         }
                         if !demo {
                             let views: Vec<_> = open.iter().map(|o| (o.driver.name(), o.driver.detail(), o.zones.clone())).collect();
@@ -295,6 +301,7 @@ impl Engine {
                 for o in open.iter_mut() {
                     o.driver.woke();
                     o.sent.iter_mut().for_each(|(colors, _)| colors.clear());
+                    o.shown.fill(None);
                 }
             }
             let settling = wake.settling();
@@ -311,6 +318,7 @@ impl Engine {
                 // slow devices skip frames; the next one catches up
                 let frame_due = o.last_frame.elapsed() >= o.min_interval;
                 let refresh = o.driver.refresh_interval();
+                let own_effects = o.driver.own_effects();
                 for (zi, info) in o.zones.iter().enumerate() {
                     let id = zone_id(&key, zi);
                     let zc = cfg.zones.get(&id).cloned().unwrap_or_default();
@@ -320,8 +328,20 @@ impl Engine {
                     lighting.render(t, &pos, &mut buf);
                     let colors: Vec<Rgb> = buf.iter().map(|c| c.scale(k)).collect();
                     let (last, when) = &o.sent[zi];
+                    if own_effects {
+                        let want = Some((lighting.clone(), k));
+                        if err.is_none() && frame_due && !settling && o.shown[zi] != want {
+                            match o.driver.set_effect(zi, lighting, k) {
+                                Ok(()) => {
+                                    o.shown[zi] = want;
+                                    any = true;
+                                }
+                                Err(e) => err = Some(e),
+                            }
+                        }
+                    }
                     // some devices get a resend now and then even when nothing changed
-                    if err.is_none() && frame_due && !settling && (*last != colors || refresh.is_some_and(|r| when.elapsed() > r)) && !colors.is_empty() {
+                    if !own_effects && err.is_none() && frame_due && !settling && (*last != colors || refresh.is_some_and(|r| when.elapsed() > r)) && !colors.is_empty() {
                         match o.driver.set_zone(zi, &colors) {
                             Ok(()) => {
                                 o.sent[zi] = (colors.clone(), Instant::now());
@@ -519,6 +539,10 @@ pub fn apply_once(cfg: &Config) -> Result<usize, String> {
         for (zi, info) in d.zones().iter().enumerate() {
             let zc = cfg.zones.get(&zone_id(&key, zi)).cloned().unwrap_or_default();
             let lighting = zc.own.as_ref().unwrap_or(&cfg.lighting);
+            if d.own_effects() {
+                d.set_effect(zi, lighting, k).map_err(|e| format!("{}: {e}", d.name()))?;
+                continue;
+            }
             lighting.render(0.0, &layout(info, &zc.parts), &mut buf);
             let colors: Vec<Rgb> = buf.iter().map(|c| c.scale(k)).collect();
             d.set_zone(zi, &colors).map_err(|e| format!("{}: {e}", d.name()))?;

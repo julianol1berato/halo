@@ -54,6 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/elyesghazel/halo/main/get.sh | sh
 | Anything OpenRGB supports | through its SDK server: start OpenRGB, then SDK Server > Start Server (or run `openrgb --server`) |
 | NZXT | Kraken X53 / X63 / X73 (pump ring, logo, RGB header, pump speed), Kraken X42 / X52 / X62 / X72 (ring, logo, pump and fan speed; untested), Smart Device V2, RGB & Fan Controller, RGB Controller, HUE 2, HUE 2 Ambient |
 | ASUS | Aura mainboards (ROG / TUF / Prime, B450 to X870): the board's LEDs and its ARGB headers |
+| Redragon | Keyboards with an EVision / Sonix chip and USB id `0c45:5004`: tested on a K582 (`lsusb` calls it Mitra RGB); Kumara K552, Devarajas K556 and others share the id and protocol. They run the effects themselves (first color only), since they store every change in their memory |
 | RGB RAM | Sticks with an ENE controller on the mainboard SMBus: G.Skill Trident Z RGB / Trident Z Neo / Z5 RGB, T-Force Delta, Geil Super Luce and others |
 
 halo talks to them as plain USB HID devices through `/dev/hidraw`, using the protocols OpenRGB and [liquidctl](https://github.com/liquidctl/liquidctl) documented. It works alongside the `corsair-cpro` and `nzxt-kraken3` kernel drivers, so other tools reading those sensors keep working.
