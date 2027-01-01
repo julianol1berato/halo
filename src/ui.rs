@@ -74,6 +74,7 @@ fn repaint(cfg: &Config) {
 }
 
 pub fn run(background: bool, demo: bool) -> glib::ExitCode {
+    crate::render::watch();
     let app = gtk::Application::builder().application_id(crate::APP_ID).build();
     let engine: Rc<RefCell<Option<Engine>>> = Rc::default();
     let skip_activate = Rc::new(Cell::new(background));
@@ -176,6 +177,7 @@ struct Win {
 }
 
 fn build(app: &gtk::Application, engine: Engine) {
+    crate::render::window_opened();
     // HALO_WINDOW=WxH: a fixed size, for screenshots
     let (w, h) = std::env::var("HALO_WINDOW")
         .ok()
